@@ -1,0 +1,220 @@
+
+name: Build PROTOCOL SAKHA APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.json'
+      - 'index.html'
+      - 'Index.html'
+      - '**/index.html'
+      - '**/Index.html'
+      - 'main.js'
+      - 'native-plugins-entry.js'
+      - 'native-shim.js'
+      - 'NotoSansGujarati-*.ttf'
+      - 'icon.png'
+      - 'icon-only.png'
+      - 'icon-foreground.png'
+      - 'icon-background.png'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Ensure Capacitor packages are installed
+        run: |
+          npm install --no-save --legacy-peer-deps \
+            @capacitor/cli@7 @capacitor/core@7 @capacitor/android@7 \
+            @capacitor/filesystem@7 @capacitor/share@7 @capacitor/app@7 \
+            html2canvas@1.4.1 jspdf@2.5.1 esbuild
+
+      - name: Prepare web assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p www
+
+          # Accept both index.html and Index.html.
+          if [ -f "./index.html" ]; then
+            HTML_FILE="./index.html"
+          elif [ -f "./Index.html" ]; then
+            HTML_FILE="./Index.html"
+          else
+            HTML_FILE="$(find . \
+              -type d \( -name .git -o -name node_modules -o -name www -o -name android \) -prune -o \
+              -type f -iname 'index.html' -print -quit)"
+          fi
+
+          if [ -z "${HTML_FILE:-}" ] || [ ! -f "$HTML_FILE" ]; then
+            echo "ERROR: Could not find index.html."
+            echo "Files at repository root:"
+            ls -la
+            echo "HTML files found:"
+            find . \
+              -type d \( -name .git -o -name node_modules -o -name www -o -name android \) -prune -o \
+              -type f \( -iname '*.html' -o -iname '*.htm' \) -print
+            exit 1
+          fi
+
+          HTML_DIR="$(dirname "$HTML_FILE")"
+          echo "Using HTML file: $HTML_FILE"
+          cp "$HTML_FILE" www/index.html
+
+          for f in main.js native-plugins-entry.js native-shim.js NotoSansGujarati-*.ttf; do
+            if [ -f "$HTML_DIR/$f" ]; then
+              cp "$HTML_DIR/$f" www/
+            elif [ -f "$f" ]; then
+              cp "$f" www/
+            fi
+          done
+
+          test -s www/index.html
+          test -f icon.png
+
+          echo "Web assets prepared."
+
+      - name: Bundle native plugins and offline libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p www/lib
+          npx esbuild native-plugins-entry.js --bundle --platform=browser --format=iife --outfile=www/lib/native-plugins.js
+          cp node_modules/html2canvas/dist/html2canvas.min.js www/lib/html2canvas.min.js
+          cp node_modules/jspdf/dist/jspdf.umd.min.js www/lib/jspdf.umd.min.js
+          python3 - <<'PY'
+          p = "www/index.html"
+          s = open(p, encoding="utf-8").read()
+          tag = '<script src="lib/native-plugins.js"></script><script src="native-shim.js"></script>'
+          if "lib/native-plugins.js" not in s:
+              i = s.index("</head>")
+              assert i < s.index("<body"), "head end not before body"
+              s = s[:i] + tag + s[i:]
+              open(p, "w", encoding="utf-8").write(s)
+          print("native plugin scripts injected into www/index.html")
+          PY
+          test -s www/lib/native-plugins.js
+          test -s www/lib/html2canvas.min.js
+          test -s www/lib/jspdf.umd.min.js
+
+      - name: Add Android platform if missing
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Apply original app icon
+        run: |
+          python3 -m pip install --quiet Pillow
+
+          python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+
+          source_path = Path("icon.png")
+          if not source_path.is_file():
+              raise SystemExit("ERROR: Original icon.png was not found.")
+
+          source = Image.open(source_path).convert("RGBA")
+
+          if source.width != source.height:
+              raise SystemExit(
+                  f"ERROR: icon.png must be square; found {source.width}x{source.height}."
+              )
+
+          res = Path("android/app/src/main/res")
+
+          sizes = {
+              "mdpi": 48,
+              "hdpi": 72,
+              "xhdpi": 96,
+              "xxhdpi": 144,
+              "xxxhdpi": 192,
+          }
+
+          for density, size in sizes.items():
+              folder = res / f"mipmap-{density}"
+              folder.mkdir(parents=True, exist_ok=True)
+
+              icon = source.resize(
+                  (size, size),
+                  Image.Resampling.LANCZOS
+              )
+
+              icon.save(folder / "ic_launcher.png")
+              icon.save(folder / "ic_launcher_round.png")
+
+          adaptive = res / "mipmap-anydpi-v26"
+
+          if adaptive.exists():
+              for filename in (
+                  "ic_launcher.xml",
+                  "ic_launcher_round.xml",
+              ):
+                  path = adaptive / filename
+                  if path.exists():
+                      path.unlink()
+
+          print("Original icon.png applied to launcher icon resources.")
+          PY
+
+      - name: Build APK
+        run: |
+          cat > /tmp/fix-kotlin.gradle <<'EOF'
+          allprojects {
+            configurations.configureEach {
+              exclude group: 'org.jetbrains.kotlin',
+                      module: 'kotlin-stdlib-jdk7'
+              exclude group: 'org.jetbrains.kotlin',
+                      module: 'kotlin-stdlib-jdk8'
+            }
+          }
+          EOF
+
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon \
+            --init-script /tmp/fix-kotlin.gradle \
+            assembleDebug
+
+      - name: Verify APK exists
+        run: |
+          test -f android/app/build/outputs/apk/debug/app-debug.apk
+          echo "APK build completed."
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PROTOCOL-SAKHA-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

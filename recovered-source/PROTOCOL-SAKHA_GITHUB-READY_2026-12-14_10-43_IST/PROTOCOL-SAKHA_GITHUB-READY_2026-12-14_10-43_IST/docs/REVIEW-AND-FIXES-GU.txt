@@ -1,0 +1,20 @@
+PROTOCOL SAKHA — REVIEW / FIX LOG (2026-10-26)
+
+Base: 24-protocoll-sakha-gujarati-ocr-keyboard-fix-v2.zip
+
+Changes made in this review:
+1. PDF extraction OCR fallback: previously OCR ran only when the extracted text contained a small set of suspicious glyphs. Scanned PDFs with no text layer therefore returned blank text without invoking OCR. The fallback now also runs when extracted text is sparse relative to page count. It renders each PDF page and runs Gujarati Tesseract OCR.
+2. Gujarati native keyboard / IME safety: removed per-keystroke NFC value rewriting from the input event. The previous listener could rewrite text while Android's native keyboard was composing a Gujarati character. Normalization now runs at compositionend and blur, and skips active composition.
+
+Checks performed after edits:
+- ZIP source was extracted and the original archive passed zipfile CRC test before editing.
+- Inline JavaScript syntax check: 21 inline script blocks checked; no syntax failures.
+- main.js, preload.js, prompt-preload.js, native-shim.js and native-plugins-entry.js passed Node syntax checks.
+- package.json and capacitor.config.json parsed as valid JSON.
+
+Limitations / not claimed as tested:
+- OCR requires internet access to load Tesseract.js and its Gujarati language data from the CDN. It is not bundled for fully offline OCR. OCR quality must be checked against the original PDF; recognized text is editable and should be reviewed before saving.
+- PDF text extraction and OCR were not run in a real browser/WebView in this environment.
+- No Android APK or Windows EXE was built here; no physical-phone test was possible.
+- Firebase sync, login, backups/restores, data migration, route allocation, rotation, PDF layout/share and all legacy features still need runtime regression tests.
+- Existing saved data was not migrated or modified by this source edit. Do not uninstall/clear app data before taking and verifying a backup.
