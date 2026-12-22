@@ -1,0 +1,141 @@
+name: Protocol Sakha Android verification build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - work/restore-14dec-source
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'recovered-source/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: recovered-source/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST
+    steps:
+      - name: Checkout work branch
+        uses: actions/checkout@v4
+        with:
+          ref: work/restore-14dec-source
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run existing logic tests
+        run: |
+          node tests/reserve-priority.test.js
+          node tests/point-leave-and-conflict.test.js
+          node --check main.js
+          node --check native-shim.js
+          node --check native-plugins-entry.js
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Capacitor Android dependencies
+        run: |
+          npm install --no-save --legacy-peer-deps \
+            @capacitor/cli@7 @capacitor/core@7 @capacitor/android@7 \
+            @capacitor/filesystem@7 @capacitor/share@7 @capacitor/app@7 \
+            html2canvas@1.4.1 jspdf@2.5.1 esbuild
+
+      - name: Prepare web assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p www
+          cp Index.html www/index.html
+          for f in main.js native-plugins-entry.js native-shim.js NotoSansGujarati-*.ttf; do
+            if [ -f "$f" ]; then cp "$f" www/; fi
+          done
+          test -s www/index.html
+          test -s icon.png
+
+      - name: Bundle plugins and offline libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p www/lib
+          npx esbuild native-plugins-entry.js --bundle --platform=browser --format=iife --outfile=www/lib/native-plugins.js
+          cp node_modules/html2canvas/dist/html2canvas.min.js www/lib/html2canvas.min.js
+          cp node_modules/jspdf/dist/jspdf.umd.min.js www/lib/jspdf.umd.min.js
+          python3 - <<'PY'
+          p = "www/index.html"
+          s = open(p, encoding="utf-8").read()
+          tag = '<script src="lib/native-plugins.js"></script><script src="native-shim.js"></script>'
+          if "lib/native-plugins.js" not in s:
+              i = s.index("</head>")
+              if i > s.index("<body"):
+                  raise SystemExit("Invalid HTML head/body structure")
+              s = s[:i] + tag + s[i:]
+              open(p, "w", encoding="utf-8").write(s)
+          PY
+          test -s www/lib/native-plugins.js
+          test -s www/lib/html2canvas.min.js
+          test -s www/lib/jspdf.umd.min.js
+
+      - name: Add Android platform and sync
+        run: |
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+
+      - name: Apply existing app icon
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          source = Image.open("icon.png").convert("RGBA")
+          if source.width != source.height:
+              raise SystemExit("icon.png must be square")
+          res = Path("android/app/src/main/res")
+          for density, size in {"mdpi":48,"hdpi":72,"xhdpi":96,"xxhdpi":144,"xxxhdpi":192}.items():
+              folder = res / f"mipmap-{density}"
+              folder.mkdir(parents=True, exist_ok=True)
+              icon = source.resize((size,size), Image.Resampling.LANCZOS)
+              icon.save(folder / "ic_launcher.png")
+              icon.save(folder / "ic_launcher_round.png")
+          PY
+
+      - name: Build Android verification APK
+        run: |
+          cat > /tmp/fix-kotlin.gradle <<'EOF'
+          allprojects {
+            configurations.configureEach {
+              exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+              exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+            }
+          }
+          EOF
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon --init-script /tmp/fix-kotlin.gradle assembleDebug
+
+      - name: Verify APK
+        run: |
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload verification APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PROTOCOL-SAKHA-ANDROID-VERIFICATION-APK
+          path: recovered-source/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,0 +1,78 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Protocol-level trusted authority only. Station users are NOT admins.
+    function isProtocolController() {
+      return signedIn() && request.auth.token.role == 'protocol_controller';
+    }
+
+    // Station membership is granted by trusted backend after phone OTP and
+    // station-specific verification. A client cannot assign its own station.
+    function isStationMember(stationId) {
+      return signedIn()
+        && request.auth.token.role == 'station_member'
+        && request.auth.token.stationId == stationId;
+    }
+
+    function canReadStation(stationId) {
+      return isProtocolController() || isStationMember(stationId);
+    }
+
+    match /stations/{stationId} {
+      allow read: if canReadStation(stationId);
+      allow create, update, delete: if isProtocolController();
+
+      match /employees/{employeeId} {
+        allow read: if canReadStation(stationId);
+        // The employee's home station is fixed at creation.
+        allow create: if isProtocolController()
+          || (isStationMember(stationId)
+              && request.resource.data.homeStationId == stationId);
+        allow update: if isProtocolController()
+          || (isStationMember(stationId)
+              && resource.data.homeStationId == stationId
+              && request.resource.data.homeStationId == resource.data.homeStationId);
+        allow delete: if isProtocolController() || isStationMember(stationId);
+      }
+
+      match /routes/{routeId} {
+        allow read: if canReadStation(stationId);
+        allow create, update, delete: if isProtocolController() || isStationMember(stationId);
+      }
+
+      match /points/{pointId} {
+        allow read: if canReadStation(stationId);
+        allow create, update, delete: if isProtocolController() || isStationMember(stationId);
+      }
+
+      match /dutyRecords/{recordId} {
+        allow read: if canReadStation(stationId);
+        allow create, update, delete: if isProtocolController() || isStationMember(stationId);
+      }
+    }
+
+    // Temporary cross-station assignments are coordinated by Protocol.
+    // They never move or rewrite the employee's home-station record.
+    match /dutyDeployments/{deploymentId} {
+      allow read: if isProtocolController()
+        || (isStationMember(resource.data.homeStationId));
+      allow create, update, delete: if isProtocolController();
+    }
+
+    // User profile is readable by its owner; role/station membership is
+    // provisioned only by trusted backend code, never by the app client.
+    match /memberProfiles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isProtocolController());
+      allow write: if false;
+    }
+
+    // Default deny, including the old shared collection until migration.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
