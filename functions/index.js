@@ -33,6 +33,13 @@ exports.redeemStationJoinCode = onCall(
       throw new HttpsError("invalid-argument", "સ્ટેશન કોડ સાચો નથી.");
     }
 
+    const auth = getAuth();
+    const user = await auth.getUser(request.auth.uid);
+    const existing = user.customClaims || {};
+    if (existing.role === "protocol_controller") {
+      throw new HttpsError("failed-precondition", "Protocol Controller માટે આ જોડાણ પ્રક્રિયા લાગુ પડતી નથી.");
+    }
+
     const ref = db.collection("stationJoinCodes").doc(hashJoinCode(code));
     const now = Timestamp.now();
 
@@ -58,13 +65,6 @@ exports.redeemStationJoinCode = onCall(
       });
       return data.stationId;
     });
-
-    const auth = getAuth();
-    const user = await auth.getUser(request.auth.uid);
-    const existing = user.customClaims || {};
-    if (existing.role === "protocol_controller") {
-      throw new HttpsError("failed-precondition", "Protocol Controller માટે આ જોડાણ પ્રક્રિયા લાગુ પડતી નથી.");
-    }
 
     await auth.setCustomUserClaims(request.auth.uid, {
       ...existing,
