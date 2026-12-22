@@ -1,41 +1,39 @@
-# Station isolation rules — activation and test checklist
+# Station isolation — test and activation checklist
 
-## Files in this change
-- `firestore.station-isolation.rules` is a staged ruleset. It is deliberately not wired into the live Firebase project or `firebase.json` yet.
-- The live app currently syncs shared local-storage keys through its existing sync collection. Replacing live rules before the client migration would break synchronization.
+## User-facing access model
+- No separate admin account is created for each police station.
+- Each employee self-registers/signs in using phone OTP.
+- A trusted verification flow confirms the employee's station (for example, a one-time station-specific join code issued offline).
+- Only trusted backend code assigns `role: station_member` and `stationId` custom claims. The app must never write its own role or station membership.
+- Station members can manage their own station's employees, routes and points only.
+- Protocol Controller access is separate and is not a station-admin account.
 
-## Required identity claims
-Users self-register in the app with mobile OTP. The app must verify their station membership (for example, a station-specific join code distributed offline) before a trusted backend assigns Firebase custom claims. No central person needs to create individual station-admin accounts:
-- Super admin: `{ role: "super_admin" }`
-- Station member: `{ role: "station_member", stationId: "21" }`
-
-Never let a client write its own role or stationId. Do not put service-account credentials in the app or repository.
-
-## Required data shape
+## Data paths
 - `stations/{stationId}/employees/{employeeId}`
 - `stations/{stationId}/routes/{routeId}`
 - `stations/{stationId}/points/{pointId}`
 - `stations/{stationId}/dutyRecords/{recordId}`
-- `dutyDeployments/{deploymentId}` with immutable `homeStationId`
+- `dutyDeployments/{deploymentId}` — Protocol-controlled temporary deployments.
 
-The employee's home station is immutable for station members. A cross-station duty is a temporary deployment record; it must not move the employee's home record.
+Employee records must contain immutable `homeStationId`. Cross-station duty changes only the deployment record, never the home employee record.
 
-## Mandatory emulator tests before deployment
-1. Unauthenticated user cannot read or write station data.
-2. Station member for station 21 can read/write station 21 records.
-3. Station member for station 21 is denied reads and writes for Infocity and Adalaj.
-4. Infocity member cannot read/write station 21 or Adalaj.
-5. Station member cannot create or modify role/admin-user documents.
-6. Station member cannot change a deployment's `homeStationId`.
-7. Super admin can coordinate all stations and deployments.
-8. Unknown collections are denied by default.
+## Emulator tests required before deployment
+1. Unauthenticated reads and writes are denied.
+2. Station 21 member can read/write station 21 employee, route and point records.
+3. Station 21 member is denied access to Infocity and Adalaj records.
+4. Infocity member is denied access to station 21 and Adalaj records.
+5. Station member cannot write role or station membership claims/profile fields.
+6. Station member cannot change employee `homeStationId`.
+7. Protocol Controller can coordinate cross-station deployment records.
+8. Station member cannot create/update/delete global deployment records.
+9. Unknown collections are denied by default.
 
 ## Activation gate
-Do not deploy this ruleset until:
-- Firebase Authentication is enabled and self-registration and station verification are implemented.
-- Custom claims are set by trusted Admin SDK code.
-- The app has migrated from the current shared sync collection to station-scoped paths.
-- All tests above pass in the Firebase Emulator Suite.
-- A tested backup/restore and rollback plan exists.
+- Enable Firebase phone Authentication.
+- Implement trusted, one-time station membership verification (expiry and rate limiting included).
+- Implement trusted custom-claim provisioning; never ship service-account credentials in the app.
+- Migrate data from the existing shared sync collection to station-scoped paths.
+- Verify backup/restore and run all Emulator tests.
+- Test Android and PC clients before deploying rules.
 
-This staged file is not a claim that station isolation is already active in the released APK/AAB.
+The rules file is staged only. It is not connected to firebase.json and is not deployed to the live Firebase project. The existing released APK/AAB does not yet provide this secure station isolation.
