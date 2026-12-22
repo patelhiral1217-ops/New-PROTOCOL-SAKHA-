@@ -1,33 +1,47 @@
-# Protocol Sakha — સ્ટેશન-વાઇઝ એડમિન સુરક્ષા અમલીકરણ
+# Protocol Sakha — સ્ટેશન સભ્ય લોગિન અને ડેટા સુરક્ષા
 
-સ્થિતિ: ડિઝાઇન/સુરક્ષા પૂર્વ-તપાસ (કોડમાં સક્રિય નથી)
-આધાર: 14-12-2026 reviewed source ZIP
+સ્થિતિ: સુરક્ષા ડિઝાઇન અને rules draft; live Firebase પર deploy થયેલ નથી.
 
-## હાલની કોડ તપાસમાં મળેલી હકીકતો
-- કર્મચારી યાદી `protocol_employees` નામની એક જ localStorage યાદીમાં છે.
-- પોલીસ સ્ટેશન અને રૂટ `protocol_police_station_routes`માં એક જ યાદી તરીકે છે.
-- Firestore sync module બંને સહિત અનેક `pdr_*` અને `protocol_*` keys ને એક જ configured collectionમાં sync કરે છે.
-- હાલનું `PDRSecurity` local-device password/lock છે; station-specific identity/role authorization નથી.
-- તેથી માત્ર UI filter અથવા અલગ પાસવર્ડ બનાવવાથી બીજા સ્ટેશનનો ડેટા સુરક્ષિત થતો નથી. હાલના shared Firestore collection/rules સાથે station isolation જાહેર કરી શકાતું નથી.
+## નક્કી કરેલી કામગીરી
+- દરેક પોલીસ સ્ટેશન માટે અલગ app-facing admin account બનાવવાનો નથી.
+- એપ ઇન્સ્ટોલ કરનાર કર્મચારી પોતાના મોબાઇલ નંબરથી OTP દ્વારા પોતે નોંધણી/લોગિન કરશે.
+- લોગિન પછી તે પોતાના home police stationના કર્મચારીઓ ઉમેરશે, સુધારશે અને કાઢી શકશે.
+- બીજા સ્ટેશનના કર્મચારીઓની યાદી અથવા મેનેજમેન્ટ તેને ઉપલબ્ધ નહીં થાય.
+- સ્ટેશનની ઓળખ માત્ર dropdown પસંદ કરીને નક્કી નહીં થાય. OTP પછી station-specific join code અથવા સમકક્ષ અધિકૃત ચકાસણી જરૂરી છે.
+- ચકાસણી પછી જ trusted backend Firebase tokenમાં `role: station_member` અને અધિકૃત `stationId` આપશે. App client પોતે role અથવા stationId લખી/બદલી શકશે નહીં.
+- Protocol Controllerનો અધિકૃત પ્રવેશ અલગ રહેશે; દરેક સ્ટેશનના સભ્યને admin કહેવામાં નહીં આવે.
 
-## અમલીકરણનો સુરક્ષિત ક્રમ
-1. **Backup + migration rehearsal:** જૂના storage keysને overwrite કર્યા વગર snapshot/restore ચકાસવું; દરેક કર્મચારી માટે `homeStationId` અને દરેક station માટે સ્થિર `stationId` તૈયાર કરવું. હાલનું `station` field allocation destination તરીકે વપરાતું હોય તો તેને home ownership તરીકે બદલવું નહીં.
-2. **Identity and roles:** Firebase Authentication આધારિત user identity; roles `super_admin` અને `station_admin`; station adminના token/custom claimsમાં એક જ `stationId`.
-3. **Firestore data partition:** `stations/{stationId}/employees/{employeeId}`, `stations/{stationId}/routes/{routeId}`, `stations/{stationId}/dutyRecords/{recordId}`. District/super-admin-only collections અલગ રાખવી.
-4. **Firestore Security Rules:** station adminને ફક્ત tokenના `stationId) સાથે મેળ ખાતા path પર read/write; બીજા station IDs પર deny; super adminને નિયંત્રિત global access. Client-side filtersને security boundary માનવી નહીં.
-5. **Duty cross-station deployment:** home employee record station admin પાસે જ રહે. Duty allocationમાં employee reference + temporary duty station/route/point + date/time રાખવા; cross-station assignmentથી home ownership બદલાય નહીં.
-6. **Compatibility phase:** જૂના single-collection syncને migration દરમિયાન read-only/paused રાખવો; verified import પછી જ નવા partitioned sync પર switch કરવો. જૂનો data અને જૂની APK/AAB rollback માટે અક્ષત રહે.
-7. **UI:** station admin login પછી ફક્ત પોતાનું station dashboard/employee management; super adminને બધા stations અને admin provisioning; unauthorized actions UI અને backend બંને સ્તરે block.
+## ડેટા અલગ રાખવાની રચના
+- `stations/{stationId}/employees/{employeeId}`
+- `stations/{stationId}/routes/{routeId}`
+- `stations/{stationId}/points/{pointId}`
+- `stations/{stationId}/dutyRecords/{recordId}`
+- `dutyDeployments/{deploymentId}` — Protocol દ્વારા સંકલિત કામચલાઉ બહારના સ્ટેશનની ડ્યુટી.
 
-## જરૂરી regression / acceptance tests
-- 21 નંબરના station adminને 21ના કર્મચારીઓ જ દેખાય; Infocity/Adalaj/અન્ય stationના records read/write ન થઈ શકે.
-- Infocity adminને માત્ર Infocityના home records દેખાય.
-- super admin બધા station admins બનાવી/બંધ કરી શકે અને station data જોઈ શકે.
-- 21ના કર્મચારીને Infocity duty આપતાં `homeStationId` અપરિવર્તિત રહે.
-- same-day 2–3 duty changes અને return/going pairingમાં employee identity તથા rotation history જળવાય.
-- જૂના backupમાંથી restore પછી employees, routes, point requirements, allocations, reserve history અને settings યથાવત્ રહે.
-- Firebase rules emulator tests: unauthenticated deny; wrong-station read/write deny; matching-station allowed; super-admin access allowed.
-- Android APK અને Windows EXE runtime tests પછી જ release.
+દરેક કર્મચારીના રેકોર્ડમાં `homeStationId` રહેશે. સ્ટેશન સભ્ય તેને બનાવી શકે ત્યારે તે પોતાના stationId જેટલું જ હોવું જોઈએ; પછી update વખતે તે બદલાઈ શકશે નહીં. ઉદાહરણ: 21ના કર્મચારીને Infocityમાં બંદોબસ્ત આપવાથી તેનો homeStationId 21 જ રહેશે.
 
-## Release guard
-આ તબક્કે station admin loginને production-secure તરીકે રજૂ કરવો નહીં. Firebase Authentication, deployed Security Rules અને emulator/device tests પાસ થયા વગર station-wise access ON ન કરવું.
+## હાલની એપ માટે જોખમ
+હાલના reviewed sourceમાં કર્મચારી અને સ્ટેશન/રૂટની યાદી shared localStorage keysમાં છે અને sync એક shared Firestore collection મારફતે થાય છે. ફક્ત UIમાં station filter મૂકવાથી સુરક્ષા મળતી નથી. નવા station-scoped data path અને Firestore rules બંને સાથે client migration કરવું પડશે.
+
+## જરૂરી અમલીકરણ ક્રમ
+1. હાલની working app અને dataનો અલગ backup રાખવો; restore ચકાસવો.
+2. Firebase Authenticationમાં phone OTP self-registration બનાવવું.
+3. Station-specific join-code verification માટે trusted backend બનાવવું. Codeને client source અથવા ખુલ્લા Firestore documentમાં ન મૂકવો; expiry, one-time use અને rate limit રાખવા.
+4. Backend દ્વારા station membership custom claims આપવી.
+5. જૂના dataનું station-wise migration; homeStationId અને હાલના allocation destination વચ્ચે ભેદ રાખવો.
+6. App syncને station-scoped paths પર ખસેડવો; જૂના shared syncને cutover પહેલાં disable/lock કરવો.
+7. Firebase Emulator tests અને વાસ્તવિક Android/PC tests પાસ થયા પછી જ rules deploy કરવી.
+
+## ફરજિયાત ટેસ્ટ
+- Login વગર કોઈ station data વાંચી/લખી ન શકે.
+- Station 21 member 21ના કર્મચારી/route/point જ મેનેજ કરી શકે.
+- Station 21 member Infocity અથવા Adalaj data વાંચી/લખી ન શકે.
+- Infocity member પણ 21/Adalaj data વાંચી/લખી ન શકે.
+- Member પોતાનો stationId અથવા role clientથી બદલી ન શકે.
+- Member employeeનો homeStationId બદલી ન શકે.
+- Cross-station duty deploymentથી home employee record બદલાતો ન હોવો જોઈએ.
+- Protocol Controller જ cross-station deployment ledgerમાં ફેરફાર કરી શકે.
+- જૂના backupમાંથી restore કરતાં employee, route, point counts, duty history, reserve અને settings ચકાસવા.
+
+## Activation gate
+આ rules draft છે, live project પર લાગુ નથી. Firebase Auth, trusted station verification backend, migration, emulator tests અને rollback rehearsal પૂરા થયા વગર તેને deploy કરવી નહીં. હાલની APK/AABને secure station login ધરાવતી release તરીકે રજૂ ન કરવી.
