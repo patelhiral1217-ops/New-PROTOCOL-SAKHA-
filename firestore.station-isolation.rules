@@ -9,14 +9,14 @@ service cloud.firestore {
       return signedIn() && request.auth.token.role == 'super_admin';
     }
 
-    function isStationAdmin(stationId) {
+    function isStationMember(stationId) {
       return signedIn()
-        && request.auth.token.role == 'station_admin'
+        && request.auth.token.role == 'station_member'
         && request.auth.token.stationId == stationId;
     }
 
     function canAccessStation(stationId) {
-      return isSuperAdmin() || isStationAdmin(stationId);
+      return isSuperAdmin() || isStationMember(stationId);
     }
 
     // Station-owned records are partitioned by immutable home station.
@@ -47,20 +47,22 @@ service cloud.firestore {
       }
     }
 
-    // Global deployment ledger: station admins may read/write only records
+    // Global deployment ledger: station members may read/write only records
     // whose owning station is their own. Super-admin can coordinate transfers.
     match /dutyDeployments/{deploymentId} {
       allow read: if isSuperAdmin()
         || (signedIn() && resource.data.homeStationId == request.auth.token.stationId
-            && request.auth.token.role == 'station_admin');
+            && request.auth.token.role == 'station_member');
       allow create: if isSuperAdmin()
         || (signedIn() && request.resource.data.homeStationId == request.auth.token.stationId
-            && request.auth.token.role == 'station_admin'
+            && request.auth.token.role == 'station_member'
+            && request.resource.data.dutyStationId == request.auth.token.stationId
             && request.resource.data.createdBy == request.auth.uid);
       allow update: if isSuperAdmin()
         || (signedIn() && resource.data.homeStationId == request.auth.token.stationId
             && request.resource.data.homeStationId == resource.data.homeStationId
-            && request.auth.token.role == 'station_admin');
+            && request.resource.data.dutyStationId == request.auth.token.stationId
+            && request.auth.token.role == 'station_member');
       allow delete: if isSuperAdmin();
     }
 
