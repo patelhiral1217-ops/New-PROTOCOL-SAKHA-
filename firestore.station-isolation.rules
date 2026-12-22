@@ -1,0 +1,78 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return signedIn() && request.auth.token.role == 'super_admin';
+    }
+
+    function isStationAdmin(stationId) {
+      return signedIn()
+        && request.auth.token.role == 'station_admin'
+        && request.auth.token.stationId == stationId;
+    }
+
+    function canAccessStation(stationId) {
+      return isSuperAdmin() || isStationAdmin(stationId);
+    }
+
+    // Station-owned records are partitioned by immutable home station.
+    // Temporary cross-station duty deployments must be stored separately and
+    // must never change the employee's home station ownership.
+    match /stations/{stationId} {
+      allow read: if canAccessStation(stationId);
+      allow create, update, delete: if isSuperAdmin();
+
+      match /employees/{employeeId} {
+        allow read: if canAccessStation(stationId);
+        allow create, update, delete: if canAccessStation(stationId);
+      }
+
+      match /routes/{routeId} {
+        allow read: if canAccessStation(stationId);
+        allow create, update, delete: if canAccessStation(stationId);
+      }
+
+      match /points/{pointId} {
+        allow read: if canAccessStation(stationId);
+        allow create, update, delete: if canAccessStation(stationId);
+      }
+
+      match /dutyRecords/{recordId} {
+        allow read: if canAccessStation(stationId);
+        allow create, update, delete: if canAccessStation(stationId);
+      }
+    }
+
+    // Global deployment ledger: station admins may read/write only records
+    // whose owning station is their own. Super-admin can coordinate transfers.
+    match /dutyDeployments/{deploymentId} {
+      allow read: if isSuperAdmin()
+        || (signedIn() && resource.data.homeStationId == request.auth.token.stationId
+            && request.auth.token.role == 'station_admin');
+      allow create: if isSuperAdmin()
+        || (signedIn() && request.resource.data.homeStationId == request.auth.token.stationId
+            && request.auth.token.role == 'station_admin'
+            && request.resource.data.createdBy == request.auth.uid);
+      allow update: if isSuperAdmin()
+        || (signedIn() && resource.data.homeStationId == request.auth.token.stationId
+            && request.resource.data.homeStationId == resource.data.homeStationId
+            && request.auth.token.role == 'station_admin');
+      allow delete: if isSuperAdmin();
+    }
+
+    // User profile and role claims are provisioned only by trusted admin code.
+    match /adminUsers/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isSuperAdmin());
+      allow write: if false;
+    }
+
+    // No blanket access: all collections not explicitly matched are denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
