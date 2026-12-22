@@ -33,3 +33,13 @@ Plain code ક્યારેય Firestoreમાં ન લખવો. Code gener
 
 ## Important
 આ function માત્ર membership verification backendનો ભાગ છે. હાલની app હજુ જૂના shared sync flowનો ઉપયોગ કરે છે. આ function ઉમેરવાથી એકલું station isolation live થતું નથી. Firestore rules, data migration અને app sync rewrite જરૂરી છે.
+
+
+## નિયુક્ત નોકરી-વહેંચણી ઓપરેટરનો વધારાનો કડક નિયમ
+
+- દરેક સ્ટેશન માટે `stationDutyOperators/{stationId}` દસ્તાવેજ trusted Admin SDK દ્વારા બનાવવો.
+- તેમાં `uid` (ફોન OTPથી ચકાસાયેલા અને અગાઉથી પસંદ કરાયેલા એક જ ઓપરેટરનો Firebase Auth UID) અને `active: true` હોવું જરૂરી.
+- આ દસ્તાવેજ Firestore client તરફથી લખી/બદલી શકાતો નથી. માત્ર trusted server/Admin SDK provisioning.
+- Join code સાચો હોવા છતાં UID આ નિમણૂક સાથે ન મળે તો callable function પ્રવેશ નકારે છે.
+- એક સ્ટેશન માટે બીજા કર્મચારીને access આપવા પહેલાં trusted પ્રક્રિયામાં જૂનો operator deactivate કરીને નવો UID સેટ કરવો. માત્ર join code વહેંચવાથી બીજા કર્મચારીને પ્રવેશ નહીં મળે.
+- હાલ આ callable function અને rules sourceમાં છે; Firebaseમાં deploy કરેલ નથી અને app OTP UI સાથે જોડાયેલ નથી. તેથી આને live security તરીકે ગણવું નહીં.
