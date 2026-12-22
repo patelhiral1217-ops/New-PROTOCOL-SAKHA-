@@ -1,0 +1,60 @@
+name: Build PROTOCOL SAKHA Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/restore-14dec-source
+    paths:
+      - 'recovered-source/**'
+      - '.github/workflows/build-exe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout verified source branch
+        uses: actions/checkout@v4
+
+      - name: Locate original application source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $src = "recovered-source/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST/PROTOCOL-SAKHA_GITHUB-READY_2026-12-14_10-43_IST"
+          if (-not (Test-Path "$src/Index.html")) { throw "Original Index.html missing" }
+          Copy-Item "$src/*" "." -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "www","build" | Out-Null
+          Copy-Item "$src/Index.html" "www/index.html" -Force
+          Copy-Item "$src/icon.png" "build/icon.png" -Force
+          Copy-Item "$src/NotoSansGujarati-*.ttf" "www/" -Force
+          if (-not (Test-Path "www/index.html")) { throw "www/index.html missing" }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Electron build dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build portable Windows application
+        run: npx --yes electron-builder --win --x64
+
+      - name: Verify portable EXE
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "dist" -Filter "*.exe" -File -Recurse |
+            Where-Object { $_.FullName -notmatch '[\\/]win-unpacked[\\/]' } |
+            Select-Object -First 1
+          if ($null -eq $exe) { throw "Portable EXE was not generated" }
+          Write-Host "Verified EXE: $($exe.FullName)"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PROTOCOL-SAKHA-WINDOWS-PORTABLE-EXE
+          path: dist/**/*.exe
+          if-no-files-found: error
