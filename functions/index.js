@@ -39,6 +39,9 @@ exports.redeemStationJoinCode = onCall(
     if (existing.role === "protocol_controller") {
       throw new HttpsError("failed-precondition", "Protocol Controller માટે આ જોડાણ પ્રક્રિયા લાગુ પડતી નથી.");
     }
+    if (existing.role === "station_member" && existing.stationId) {
+      throw new HttpsError("failed-precondition", "આ ખાતું પહેલેથી પોલીસ સ્ટેશન સાથે જોડાયેલું છે. સ્ટેશન બદલવા માટે અધિકૃત સહાય જરૂરી છે.");
+    }
 
     const ref = db.collection("stationJoinCodes").doc(hashJoinCode(code));
     const now = Timestamp.now();
